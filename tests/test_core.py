@@ -149,6 +149,35 @@ def test_approve_path_relative_to_cwd(
     assert (staged["sub/a.txt"], "sub/a.txt") in ga.ledger.read()
 
 
+def test_approve_symlink_by_name(ga: GitApprove, tmp_path: Path) -> None:
+    # A symlink is staged as a blob holding its target text; git never follows
+    # it. Approving it by name must match the link's own path, not its target.
+    (tmp_path / "target.txt").write_text("data\n")
+    (tmp_path / "link").symlink_to("target.txt")
+    git(tmp_path, "add", "link")
+
+    assert "link" in ga.staged_entries()
+    assert "link" in ga.pending()  # shows up as unapproved
+    ga.approve(("link",))
+    assert "link" not in ga.pending()  # ...and can actually be approved
+    assert ga.status(quiet=True) == 0
+
+
+def test_approve_symlink_pointing_outside_worktree(
+    ga: GitApprove, tmp_path: Path
+) -> None:
+    # The worst case for Path.resolve(): the target lives outside the tree, so
+    # resolving the final component would land outside it and match nothing.
+    outside = tmp_path.parent / "outside-target.txt"
+    outside.write_text("external\n")
+    (tmp_path / "link").symlink_to(outside)
+    git(tmp_path, "add", "link")
+
+    ga.approve(("link",))
+    assert (ga.staged_entries()["link"], "link") in ga.ledger.read()
+    assert ga.status(quiet=True) == 0
+
+
 def test_revoke_without_ledger_is_noop(ga: GitApprove, tmp_path: Path) -> None:
     stage(tmp_path, "a.txt", "one\n")
     ga.revoke()  # no ledger yet

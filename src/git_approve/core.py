@@ -124,8 +124,14 @@ class GitApprove:
         workdir = self.repo.workdir
         if workdir is None:
             return None
+        # Resolve only the parent dir, never the final component: a staged
+        # symlink must match by its own path, not the path it points at (git
+        # stores the link, it doesn't follow it). Resolving the parent still
+        # lets ancestor symlinks (e.g. macOS /tmp -> /private/tmp) compare equal.
+        p = Path(arg)
         try:
-            rel = Path(arg).resolve().relative_to(Path(workdir).resolve())
+            resolved = p.parent.resolve() / p.name
+            rel = resolved.relative_to(Path(workdir).resolve())
         except ValueError:
             return None
         posix = rel.as_posix()
