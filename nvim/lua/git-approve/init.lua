@@ -70,6 +70,17 @@ local function blob(root, rev, path)
   return lines
 end
 
+-- True if any blob line carries a NUL byte. Vim encodes NUL in strings as \n,
+-- so an embedded newline in a systemlist() result means binary content.
+local function is_binary(lines)
+  for _, l in ipairs(lines) do
+    if l:find('\n', 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 local function head_has(root, path)
   vim.fn.system({ 'git', '-C', root, 'cat-file', '-e', 'HEAD:' .. path })
   return vim.v.shell_error == 0
@@ -102,11 +113,17 @@ end
 -- Open one tab for `path`. For a tracked file: HEAD (left) vs staged (right).
 -- For an added file (no HEAD version) there is nothing to diff against, so just
 -- show the staged content fullscreen. Returns the new tabpage handle, or nil.
+-- A binary file has no useful text diff, so it is skipped: returns nil plus a
+-- second `true` so the caller can report it.
 local function open_diff(root, path)
   local staged = blob(root, '', path)
   if not staged then
     err('cannot read staged version of ' .. path)
     return
+  end
+
+  if is_binary(staged) then
+    return nil, true  -- binary: no useful text diff, skip the tab
   end
 
   vim.cmd('tabnew')
@@ -145,10 +162,16 @@ function M.review()
   if not root then
     return
   end
-  local first
+  local first, skipped = nil, {}
   for _, path in ipairs(files) do
-    local tp = open_diff(root, path)
+    local tp, binary = open_diff(root, path)
     first = first or tp
+    if binary then
+      skipped[#skipped + 1] = path
+    end
+  end
+  if #skipped > 0 then
+    info('git-approve: skipped binary file(s): ' .. table.concat(skipped, ', '))
   end
   if first then
     vim.api.nvim_set_current_tabpage(first)
